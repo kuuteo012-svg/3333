@@ -1,0 +1,17 @@
+# Bí mật và phiên đăng nhập - KHÔNG bao giờ commit hay gửi cho người khác
+.env
+*.session
+*.session-journal
+
+# Dữ liệu chạy thật
+data/
+logs/
+backups/
+
+# Rác sinh ra khi chạy
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+*.bak
+*.bak_*

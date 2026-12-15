@@ -1,0 +1,16 @@
+{
+  "tampermonkey_bridge.py": {
+    "sha256": "281ca2584fa2006d772d8e80b5f4efb15c49372ba626bec70b5dcc8f8e88a6a9",
+    "old": "        if self.key_source != \"env\":\n            logger.info(\n                \"🔑 [TM-Bridge] Dán Key này vào nút 'Key' trên HUD Tampermonkey (hoặc đặt TAMPERMONKEY_BRIDGE_KEY trong .env): %s\",\n                self.key,\n            )",
+    "new": "        logger.info(\"[TM-Bridge] Key đã được cấu hình; không ghi khóa bí mật ra log. Kiểm tra .env hoặc data/tampermonkey_bridge.key tại máy cục bộ.\")"
+  },
+  "main_script.py": {
+    "sha256": "06c396b7aebb33d3e6c2ea1af11109de9487b8dd742e993f3c24aaf2e0c798d1",
+    "old": "        if rate_limited:\n            append_code_history(\n                event_type=\"SUBMIT_ATTEMPT\", code=code, target_url=target_url,\n                account=user, status=\"RATE_LIMITED\",\n                message=f\"retry_after={retry_after:.1f}s {msg}\".strip(),\n            )\n            return \"RATE_LIMITED\"",
+    "new": "        if rate_limited:\n            append_code_history(\n                event_type=\"SUBMIT_ATTEMPT\", code=code, target_url=target_url,\n                account=user, status=\"RATE_LIMITED\",\n                message=f\"retry_after={retry_after:.1f}s {msg}\".strip(),\n            )\n            append_code_history(\n                event_type=\"FINAL_RESULT\", code=code, target_url=target_url,\n                account=user, status=\"REVIEW_REQUIRED\",\n                message=\"Remote rate limit: do not automatically replay this item; manual review required.\",\n            )\n            logger.warning(\"[RateLimit] %s: dừng retry tự động của item; người vận hành cần dừng bot và kiểm tra giới hạn máy chủ.\", domain)\n            return \"REVIEW_REQUIRED\""
+  },
+  "run.bat": {
+    "sha256": "338d0fda4fcd355254179cfc9a627909f409c966c8e128d4693410c69cf6bfc6",
+    "replacement": "run.bat"
+  }
+}

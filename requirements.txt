@@ -1,0 +1,14 @@
+# Reconstructed from source imports and setup.bat; live versions not resolved here.
+telethon==1.46.0
+# cryptg: AES-IGE bản C/Rust cho Telethon. Thiếu nó Telethon dùng AES thuần Python
+# chạy NGAY TRÊN event loop (log: lag 2-4.7s khi tải video) -> mất kết nối/crash receiver.
+cryptg>=0.5
+playwright==1.65.3
+python-dotenv
+numpy
+opencv-python-headless
+Pillow
+rapidocr
+onnxruntime
+psutil
+rich

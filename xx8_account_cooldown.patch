@@ -1,0 +1,91 @@
+--- a/main_script.py
++++ b/main_script.py
+@@ -92,6 +92,7 @@
+     setup_admin_commands,
+ )
+ from timing import RequestTimer, get_current_timer, reset_current_timer, set_current_timer
++from account_cooldown import AccountCooldown
+ from media_download_manager import MediaDownloadManager, cleanup_stale_files
+ from ocr_pipeline import MediaOCRService, build_ocr_settings, mark_urgent_spoiler_active
+ from browser_adapter import BrowserEngineAdapter
+@@ -718,6 +719,18 @@
+ _ocr_semaphore: asyncio.Semaphore | None = None
+ _domain_rate_limiters: dict = {}
+ 
++# PATCH_MARKER_2026-12-15-xx8-account-cooldown
++# Khoảng nghỉ tối thiểu giữa hai lượt của cùng một tài khoản (server XX8 chặn theo tài khoản).
++_account_cooldown = AccountCooldown()
++
++
++def _account_min_interval(domain: str) -> float:
++    try:
++        table = getattr(Config, "DOMAIN_ACCOUNT_MIN_INTERVAL_SECONDS", {}) or {}
++        return max(0.0, float(table.get(domain, 0.0) or 0.0))
++    except (TypeError, ValueError, AttributeError):
++        return 0.0
++
+ # v4.7.7: mang thông tin "mã đã chờ bao lâu trước khi nộp" từ worker xuống dòng
+ # [METRIC] submit mà không phải đổi chữ ký hàm. Mỗi Task có context riêng nên các
+ # worker chạy song song không ghi đè nhau.
+@@ -734,11 +747,13 @@
+         slot = float(ctx.get("slot_wait_ms", 0.0) or 0.0)
+         rate = float(ctx.get("rate_wait_ms", 0.0) or 0.0)
+         glob = float(ctx.get("global_slot_wait_ms", 0.0) or 0.0)
++        acct = float(ctx.get("account_wait_ms", 0.0) or 0.0)  # chờ khoảng nghỉ theo tài khoản
+         # Đây là tổng các khoảng chờ cổng trước khi gửi (domain slot + rate + global slot),
+         # KHÔNG phải thời gian enqueue->dequeue. Tên đúng: submit_gate_wait_ms.
+         # `queue_wait_ms` giữ lại như bí danh cùng giá trị để baseline_report/log cũ không gãy;
+         # đừng cộng hai trường này với nhau hay với slot/rate/global (đã nằm trong tổng).
+-        out["submit_gate_wait_ms"] = round(slot + rate + glob, 1)
++        out["submit_gate_wait_ms"] = round(slot + rate + glob + acct, 1)
++        out["account_wait_ms"] = round(acct, 1)
+         out["queue_wait_ms"] = out["submit_gate_wait_ms"]
+         out["slot_wait_ms"] = round(slot, 1)
+         out["rate_wait_ms"] = round(rate, 1)
+@@ -2305,6 +2320,7 @@
+                 float(getattr(Config, "RATE_LIMIT_DOMAIN_PENALTY_MAX_SECONDS", 60.0)),
+             )
+             get_domain_rate_limiter(domain).penalize(_penalty)
++            _account_cooldown.penalize(domain, user, _account_min_interval(domain))
+             logger.warning("[RateLimit] %s: tạm dừng bộ giới hạn domain %.1fs sau 429", domain, _penalty)
+             append_code_history(
+                 event_type="SUBMIT_ATTEMPT", code=code, target_url=target_url,
+@@ -3929,6 +3945,14 @@
+         # v4.7.7: copy context để mỗi lượt submit có bộ đếm chờ riêng (QQ88 chạy 2 tab song song).
+         _waits = dict(_submit_wait_ctx.get() or {})
+         _submit_wait_ctx.set(_waits)
++        # PATCH_MARKER_2026-12-15-xx8-account-cooldown
++        # Log 13-15/12: 67/67 lần XX8 chặn đều cách lượt trước của chính tài khoản đó <12s;
++        # từ 12s trở lên là 0/53. Tài khoản được chọn TRƯỚC cổng token nên cùng một tài khoản
++        # có thể ra hai lượt liền nhau. Chờ khoảng nghỉ theo tài khoản ở đây, trước semaphore
++        # và token để không giữ chỗ của tài khoản khác trong lúc chờ.
++        _t_acct = time.monotonic()
++        await _account_cooldown.wait(domain, user, _account_min_interval(domain))
++        _waits["account_wait_ms"] = (time.monotonic() - _t_acct) * 1000.0
+         # Global cap bảo vệ CPU/RAM Edge; semaphore domain vẫn giữ cân bằng
+         # giữa các site bên trong global budget.
+         _t_slot = time.monotonic()
+@@ -6401,6 +6425,7 @@
+                 float(getattr(Config, "RATE_LIMIT_DOMAIN_PENALTY_MAX_SECONDS", 60.0)),
+             )
+             get_domain_rate_limiter(domain).penalize(_penalty)
++            _account_cooldown.penalize(domain, user, _account_min_interval(domain))
+             append_code_history(
+                 event_type="FINAL_RESULT", code=code, target_url=target_url,
+                 account=user, status="REVIEW_REQUIRED", message=f"FAST-SPOILER 429: {msg}",
+--- a/config.py
++++ b/config.py
+@@ -1922,6 +1922,13 @@
+         "f8bet9.co": (get_int_env("F8BET_REQUESTS_PER_MINUTE", REQUESTS_PER_MINUTE), get_int_env("F8BET_MAX_BURST", MAX_BURST)),
+     }
+ 
++    # PATCH_MARKER_2026-12-15-xx8-account-cooldown
++    # Khoảng nghỉ tối thiểu (giây) giữa hai lượt gửi của CÙNG một tài khoản trên một domain.
++    # XX8: log cho thấy cách >=12s thì không bị chặn, <12s thì bị chặn; mặc định 13s để dư 1s.
++    DOMAIN_ACCOUNT_MIN_INTERVAL_SECONDS = {
++        "getcodexx8bonus.pages.dev": get_float_env("XX8_ACCOUNT_MIN_INTERVAL_SECONDS", 13.0),
++    }
++
+     # v4.7.7: khi một domain trả 429, tạm dừng toàn bộ bộ giới hạn của domain đó
+     # (các lượt đang xếp hàng không bắn tiếp vào cửa sổ bị phạt). Dùng giá trị lớn hơn
+     # giữa Retry-After của site và số giây này; trần RATE_LIMIT_DOMAIN_PENALTY_MAX_SECONDS.
